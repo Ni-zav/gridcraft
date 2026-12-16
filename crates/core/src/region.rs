@@ -718,6 +718,16 @@ pub fn lookup(tag: &str) -> &'static Region {
 }
 
 impl Region {
+    /// Returns a region with custom numeric punctuation, keeping its identity, date and
+    /// time formats, currency, and digit grouping pattern unchanged. Only decimal marks
+    /// supported by formula entry and grouping marks supported by regional number parsing
+    /// are accepted. The decimal mark must not also be the grouping mark.
+    pub fn with_number_separators(&self, decimal: char, group: char) -> Option<Self> {
+        let valid_decimal = matches!(decimal, '.' | ',');
+        let valid_group = matches!(group, '.' | ',') || is_space_like(group) || is_apostrophe_like(group);
+        (valid_decimal && valid_group && decimal != group).then_some(Self { decimal, group, ..*self })
+    }
+
     /// True for the characters that separate groups of digits in this region. A region that
     /// groups with a space also accepts the other space-like characters (NBSP, narrow NBSP, thin
     /// space), as people type and paste any of them; one that groups with an apostrophe accepts
@@ -790,6 +800,39 @@ fn is_apostrophe_like(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_number_separators_preserve_other_regional_conventions() {
+        let spanish = lookup("es-ES");
+        let custom = spanish.with_number_separators('.', ',').unwrap();
+        assert_eq!(custom, Region { decimal: '.', group: ',', ..*spanish });
+        assert!(custom.is_group(','));
+        assert!(!custom.is_group('.'));
+        assert_eq!(spanish.decimal, ',');
+        assert_eq!(spanish.group, '.');
+
+        let dutch = lookup("nl-NL");
+        let spaced = dutch.with_number_separators(',', '\u{202f}').unwrap();
+        assert!(spaced.is_group(' '));
+        assert!(spaced.is_group('\u{a0}'));
+        assert!(!spaced.is_group(','));
+
+        let swiss = lookup("de-CH").with_number_separators(',', '\'').unwrap();
+        assert!(swiss.is_group('\u{2019}'));
+
+        let indian = lookup("en-IN");
+        assert_eq!(indian.with_number_separators(',', '.').unwrap().grouping, Grouping::Indian);
+    }
+
+    #[test]
+    fn custom_number_separators_reject_ambiguous_or_unsupported_marks() {
+        for (decimal, group) in [('.', '.'), (',', ','), ('1', ','), (' ', '.'), ('.', 'e'), ('.', '\n'), ('.', '%')] {
+            assert!(EN_US.with_number_separators(decimal, group).is_none());
+        }
+        for region in all() {
+            assert_eq!(region.with_number_separators(region.decimal, region.group), Some(**region));
+        }
+    }
 
     #[test]
     fn lookup_accepts_system_and_browser_tags() {
